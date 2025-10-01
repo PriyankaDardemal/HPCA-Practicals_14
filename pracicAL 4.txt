@@ -1,0 +1,92 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <pthread.h>
+#include <unistd.h>
+
+#define N 20
+#define BUFSIZE 5
+
+typedef struct {
+    int buf[BUFSIZE];
+    int in;
+    int out;
+    int count;
+    pthread_mutex_t mutex;
+    pthread_cond_t not_empty;
+    pthread_cond_t not_full;
+} buffer_t;
+
+void buffer_init(buffer_t *b){
+    b->in = b->out = b->count = 0;
+    pthread_mutex_init(&b->mutex, NULL);
+    pthread_cond_init(&b->not_empty, NULL);
+    pthread_cond_init(&b->not_full, NULL);
+}
+
+void buffer_put(buffer_t *b, int v){
+    pthread_mutex_lock(&b->mutex);
+    while(b->count == BUFSIZE) pthread_cond_wait(&b->not_full, &b->mutex);
+    b->buf[b->in] = v;
+    b->in = (b->in + 1) % BUFSIZE;
+    b->count++;
+    pthread_cond_signal(&b->not_empty);
+    pthread_mutex_unlock(&b->mutex);
+}
+
+int buffer_get(buffer_t *b){
+    pthread_mutex_lock(&b->mutex);
+    while(b->count == 0) pthread_cond_wait(&b->not_empty, &b->mutex);
+    int v = b->buf[b->out];
+    b->out = (b->out + 1) % BUFSIZE;
+    b->count--;
+    pthread_cond_signal(&b->not_full);
+    pthread_mutex_unlock(&b->mutex);
+    return v;
+}
+
+buffer_t b12;
+buffer_t b23;
+
+void *stage1(void *arg){
+    for(int i=1;i<=N;i++){
+        buffer_put(&b12, i);
+    }
+    buffer_put(&b12, -1);
+    return NULL;
+}
+
+void *stage2(void *arg){
+    while(1){
+        int x = buffer_get(&b12);
+        if(x == -1){
+            buffer_put(&b23, -1);
+            break;
+        }
+        int y = x * x;
+        buffer_put(&b23, y);
+    }
+    return NULL;
+}
+
+void *stage3(void *arg){
+    while(1){
+        int y = buffer_get(&b23);
+        if(y == -1) break;
+        printf("%d\n", y);
+        fflush(stdout);
+    }
+    return NULL;
+}
+
+int main(){
+    buffer_init(&b12);
+    buffer_init(&b23);
+    pthread_t t1,t2,t3;
+    pthread_create(&t1, NULL, stage1, NULL);
+    pthread_create(&t2, NULL, stage2, NULL);
+    pthread_create(&t3, NULL, stage3, NULL);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    pthread_join(t3, NULL);
+    return 0;
+}
